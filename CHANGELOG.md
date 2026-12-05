@@ -1,5 +1,15 @@
 # Changelog
 
+## [unpublished]
+
+### Corrigé
+- Fuite du jour précédent sur le jour en cours entre minuit et ~1h : les compteurs du jour (`water_consumption`, `regen_count`, `power_outage`, `salt_alarm`, `salt_today` MQTT) sont désormais pris sur la ligne du jour courant si BWT l'a publiée, sinon `0`, au lieu d'être déduits du dernier jour de l'historique (`history[-1]`, souvent la veille à cette heure). `water_consumption` étant `total_increasing`, plus de litres fantômes comptés dans le jour.
+- `water_increment` : la base (`_last_water_consumption`) est remise à zéro au changement de jour local ; plus de contamination par le total de la veille entre minuit et 1h.
+- `salt_today` (MQTT) aligné sur le jour courant.
+
+### Ajouté
+- Tests unitaires `tests/test_midnight_rollover.py` reproduisant la fuite du jour précédent entre minuit et 1h (+ `tests/conftest.py`).
+
 ## [1.2.0] - 2026-11-15
 
 ### Modifié

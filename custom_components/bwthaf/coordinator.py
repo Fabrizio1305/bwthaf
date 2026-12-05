@@ -72,6 +72,11 @@ def _parse_timestamp(value: str | datetime | None):
     return None
 
 
+def _today_iso() -> str:
+    """Current local day (YYYY-MM-DD) in Home Assistant's timezone."""
+    return dt_util.now().date().isoformat()
+
+
 def _history_from_lines(lines: list, salt_per_regen: int) -> list[dict[str, Any]]:
     days: list[dict[str, Any]] = []
     for row in lines or []:
@@ -111,6 +116,7 @@ class BWTDataUpdateCoordinator(DataUpdateCoordinator):
         self.receipt_line_key = None
         self._last_main_update = 0
         self._last_water_consumption = 0
+        self._last_water_day = None
         self._last_history_signature = None
         self._last_mqtt_signature = None
         self._last_mqtt_history_signature = None
@@ -162,6 +168,12 @@ class BWTDataUpdateCoordinator(DataUpdateCoordinator):
 
             if "water_consumption" in data:
                 current = data["water_consumption"]
+                # Reset the baseline when the local day changes: yesterday's
+                # total must never bleed into today (midnight-1AM rollover).
+                current_day = _today_iso()
+                if current_day != self._last_water_day:
+                    self._last_water_consumption = 0
+                    self._last_water_day = current_day
                 if self._last_water_consumption > 0:
                     if current < self._last_water_consumption:
                         data["water_increment"] = current
@@ -471,13 +483,29 @@ class BWTDataUpdateCoordinator(DataUpdateCoordinator):
         if not history:
             return {}
         latest = history[-1]
+        # Day-level counters describe TODAY. Between local midnight and ~1AM
+        # BWT may still report yesterday as the last history row; never carry
+        # yesterday's totals over onto the current day.
+        today = _today_iso()
+        current = next(
+            (day for day in reversed(history) if day["date"] == today),
+            {
+                "date": today,
+                "regen": 0,
+                "water_l": 0,
+                "power_outage": False,
+                "salt_alarm": False,
+                "salt_g": 0,
+            },
+        )
         result: dict[str, Any] = {
             "salt_per_regen": salt_per_regen,
             "last_date": latest["date"],
-            "regen_count": latest["regen"],
-            "power_outage": latest["power_outage"],
-            "water_consumption": latest["water_l"],
-            "salt_alarm": latest["salt_alarm"],
+            "regen_count": current["regen"],
+            "power_outage": current["power_outage"],
+            "water_consumption": current["water_l"],
+            "salt_alarm": current["salt_alarm"],
+            "salt_today": current["salt_g"],
             "salt_consumption": sum(day["salt_g"] for day in history),
             "refresh_date": _parse_timestamp(refresh_date_str),
             "last_update": _parse_timestamp(latest["date"]),
@@ -597,7 +625,11 @@ class BWTDataUpdateCoordinator(DataUpdateCoordinator):
             "salt_per_regen": quantity_mass(
                 data.get("salt_per_regen") or data.get("salt")
             ),
-            "salt_today": quantity_mass(latest.get("salt_g")),
+            "salt_today": quantity_mass(
+                data.get("salt_today")
+                if data.get("salt_today") is not None
+                else latest.get("salt_g")
+            ),
             "salt_total": quantity_mass(
                 data.get("salt_total") or data.get("salt_consumption")
             ),
